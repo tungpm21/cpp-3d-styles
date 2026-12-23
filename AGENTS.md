@@ -14,6 +14,8 @@ For a new film, start with the [Code to Video (C++) skill](skills/code-to-video-
 2. **Open only the chosen example.** Substitute its number for 503. Run `python3 styles.py code 503` to locate the relevant functions and `python3 styles.py extract 503 ./study-503` to get an editable copy. Follow its README. Preserve the original.
 3. **Make the film.** Adapt the technique to the user's story. Test the hardest moment in motion, then render and review the finished film using the skill. Deliver the MP4 and editable source. Flag any review you could not complete.
 
+If rendering is slow and the computer has an NVIDIA card, [gpu/README.md](gpu/README.md) shows how to draw a study on it.
+
 Stop at the requested step. Keep the catalogue, viewer and unrelated media out of context. With file access alone, read `skills/code-to-video-cpp/library/recipes/503.json` for the chosen number.
 
 [Repository maintenance](docs/maintainers.md)

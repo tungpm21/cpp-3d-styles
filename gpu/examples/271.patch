@@ -1,0 +1,289 @@
+--- a/src/57/build.sh
++++ b/src/57/build.sh
+@@ -1,4 +1,5 @@
+ #!/bin/sh
+ set -eu
+ cd "$(dirname "$0")"
+-clang++ -std=c++20 -O3 -ffast-math -fno-math-errno main.cpp -o render
++# gpu/ of cpp-3d-styles, see gpu/README.md
++sh "${GPU_DIR:?set GPU_DIR to the gpu folder}/build.sh" main.cpp render
+--- a/src/57/cast.hpp
++++ b/src/57/cast.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "theatre.hpp"
++GPU_CODE_BEGIN
+ // A wardrobe, solved arm and hand, and two original coiffures for the close-ups.
+ namespace cast{
+ inline void curl(Film&s,V a,V b,V c,V e,float r,V shade,float length=1,int n=16){
+@@ -115,3 +116,4 @@
+  s.box({0,-120,120},{64,41,7},rgb(0xa49166),METAL);
+ }
+ }
++GPU_CODE_END
+--- a/src/57/chorus.hpp
++++ b/src/57/chorus.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "cast.hpp"
++GPU_CODE_BEGIN
+ namespace chorus{
+ using namespace cast;
+ constexpr V gold=rgb(0xeaa657),brass=rgb(0xb86529),black=rgb(0x151526),ivory=rgb(0xffead1),red=rgb(0xdf1935),lit(416,300,168);
+@@ -233,9 +234,10 @@
+  s.contact(155,.67f);
+  if(boom<.591f)s.lens([&](int x,int y,float q){return (1-S(0,.591f,boom))*4.6f*(1-q*len(eye-target));},13);
+  s.flare(.113f,8);
+- for(int y=0,i=0;y<s.h;y++)for(int x=0;x<s.w;x++,i++){
++ gpu::each(s.w,s.h,[&](int x,int y){int i=y*s.w+x;
+   float v=1-.74f*(sq(x/float(s.w)-.5f)+sq(y/float(s.h)-.5f));
+   s.color[i]=s.color[i]*V(1.077f,1.084f,1.14f)*v+grey(randpm(i,int(t*143))*2.24f);
+- }
++ });
+ }
+ }
++GPU_CODE_END
+--- a/src/57/dye.hpp
++++ b/src/57/dye.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "cast.hpp"
++GPU_CODE_BEGIN
+ namespace dye{
+ using namespace cast;
+ constexpr V teal=rgb(0x008c89),night=rgb(0x133259),blue=rgb(0x154b9f),gold=rgb(0xeaaa48),cream=rgb(0xffebb3),scarlet=rgb(0xf11c24),shadow=rgb(0x4b1326),skin=rgb(0xf3ad76);
+@@ -231,10 +232,11 @@
+  s.lens([&](int x,int y,float q){return (3.44f+1.74f*beat)*(1-q*(len(eye-focus)-52));},13,16);
+  s.flare(.069f,7,210);
+  // Dense primaries are organised by object, with a low toe in the print.
+- for(int y=0,i=0;y<s.h;y++)for(int x=0;x<s.w;x++,i++){
++ gpu::each(s.w,s.h,[&](int x,int y){int i=y*s.w+x;
+   float v=1-.441f*(sq(x/float(s.w)-.5f)+sq(y/float(s.h)-.5f));V p=s.color[i]*v;
+   V dye=mix(grey(luma(p)),p,1.129f)*1.07f-grey(7);
+   s.color[i]=dye+grey(randpm(i,int(t*143))*2.59f);
+- }
++ });
+ }
+ }
++GPU_CODE_END
+--- a/src/57/player.hpp
++++ b/src/57/player.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ // Adapted for this production from the local Night Shift / Style Auditions unit 15. 
+ #include "stage.hpp"
++GPU_CODE_BEGIN
+ // A new family of sculpts. Horizontal stations and orbital relief follow the
+ // method in Night Shift 08 /stage/maestro/{carving,regard}.h. The free rim of
+ // each lid follows the globe as in Second Programme 38 /table/heads.h.
+@@ -211,3 +212,4 @@
+         },true);
+     }
+ };
++GPU_CODE_END
+--- a/src/57/rain.hpp
++++ b/src/57/rain.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "cast.hpp"
++GPU_CODE_BEGIN
+ namespace rain{
+ using namespace cast;
+ constexpr V black(13,12,16),coat(41,39,47),silver(186,180,169);
+@@ -258,3 +259,4 @@
+  }
+ }
+ }
++GPU_CODE_END
+--- a/src/57/stage.hpp
++++ b/src/57/stage.hpp
+@@ -13,7 +13,9 @@
+ #include <type_traits>
+ #include <initializer_list>
+ #include <utility>
+-using std::min, std::max, std::clamp, std::vector, std::abs, std::sqrt;
++using std::min, std::max, std::clamp, std::abs, std::sqrt;
++using gpu::vector;
++GPU_CODE_BEGIN
+ constexpr float pi=3.14159265359f, tau=2*pi;
+ inline float sn(float t){return sinf(t);}
+ inline float cs(float t){return cosf(t);}
+@@ -166,32 +168,17 @@
+     template<bool depth> void raster(){
+         int a=depth?LS:W,b=depth?LS:H;
+         auto& pts=depth?shpro:pro;pts.resize(verts.size());View frame=depth?light:cam;
+-        for(int i=0;i<int(verts.size());i++)pts[i]=frame.screen(verts[i].p);
+-        if(depth)shadow.assign(a*b,0);else hits.assign(a*b,{});
+-        for(int n=0;n<int(tri.size());n++){
++        gpu::each(int(verts.size()),[&](int i){pts[i]=frame.screen(verts[i].p);});
++        auto get=[&](int n,gpu::P3& A,gpu::P3& B,gpu::P3& C){
+             auto [i,j,k,m]=tri[n];
+-            if constexpr(depth) if(m==FLAME||m==EMBER||m==DUST||m==GLINT||m==WALL||m==GLASS)continue;
++            if constexpr(depth) if(m==FLAME||m==EMBER||m==DUST||m==GLINT||m==WALL||m==GLASS)return false;
+             V p=pts[i],q=pts[j],r=pts[k];
+-            if(max(max(p.z,q.z),r.z)>=1.f)continue;
+-            float xmin=min(min(p.x,q.x),r.x),ymin=min(min(p.y,q.y),r.y);
+-            float xmax=max(max(p.x,q.x),r.x),ymax=max(max(p.y,q.y),r.y);
+-            if(xmax<0||ymax<0||xmin>=a||ymin>=b)continue;
+-            int x0=max(0,int(xmin+.5f)),x1=min(a,int(xmax+.5f)),y0=max(0,int(ymin+.5f)),y1=min(b,int(ymax+.5f));
+-            V e=q-p,f=r-p;
+-            float det=e.x*f.y-e.y*f.x;
+-            if(abs(det)<1e-7f)continue;
+-            float du=f.y/det,dv=-e.y/det;
+-            for(int y=y0;y<y1;y++){
+-                float u=(x0+.5f-p.x)*du-(y+.5f-p.y)*f.x/det,v=(x0+.5f-p.x)*dv+(y+.5f-p.y)*e.x/det;
+-                int l=y*a+x0;
+-                for(int x=x0;x<x1;x++,l++,u+=du,v+=dv){
+-                    if(u<-.000002f||v<-.000002f||u+v>1.000002f)continue;
+-                    float z=p.z+e.z*u+f.z*v;
+-                    if constexpr(depth){shadow[l]=max(shadow[l],z);}
+-                    else if(z>hits[l].depth)hits[l]={z,u,v,n};
+-                }
+-            }
+-        }
++            if(max(max(p.z,q.z),r.z)>=1.f)return false;
++            A={p.x,p.y,p.z};B={q.x,q.y,q.z};C={r.x,r.y,r.z};return true;
++        };
++        gpu::Rule rule{.5f,2e-6f,1e-7f,gpu::ROW};
++        if constexpr(depth)gpu::rasterDepth(a,b,int(tri.size()),get,shadow,0,rule);
++        else{hits.assign(a*b,{});gpu::raster(a,b,int(tri.size()),get,[&](int x,int y,int n,float z,float u,float v){if(z>0)hits[y*a+x]={z,u,v,n};},rule);}
+     }
+     float visibility(V p,float bias=1.35f)const{
+         V a=light.screen(p);float x=a.x-.5f,y=a.y-.5f;
+@@ -222,30 +209,30 @@
+     vector<V> blur(const vector<V>& orig,int r,int count=2) const{
+         r=max(1,r);vector<V> a(orig),b(a.size());float scale=1.f/(r*2+1);
+         for(int k=0;k<count;k++){
+-            for(int y=0;y<h;y++){
++            gpu::each(h,[&](int y){
+                 int l=y*w;V avg;
+                 for(int i=-r;i<=r;i++)avg+=a[l+clamp(i,0,w-1)];
+                 for(int x=0;x<w;x++){
+                     b[l+x]=avg*scale;avg+=a[l+min(x+r+1,w-1)]-a[l+max(0,x-r)];
+                 }
+-            }
+-            for(int x=0;x<w;x++){
++            });
++            gpu::each(w,[&](int x){
+                 V avg;
+                 for(int i=-r;i<=r;i++)avg+=b[x+clamp(i,0,h-1)*w];
+                 for(int y=0;y<h;y++){
+                     a[y*w+x]=avg*scale;avg+=b[x+min(y+r+1,h-1)*w]-b[x+max(0,y-r)*w];
+                 }
+-            }
++            });
+         }
+         return a;
+     }
+     void emit(){
+         vector<uint8_t> out(w*h*3);
+         auto clip=[](float f){return int(clamp(f+.5f,0.f,255.f));};
+-        for(int l=0;l<w*h;l++){
++        gpu::each(w*h,[&](int l){
+             V c=color[l];
+             out[l*3]=clip(c.x);out[l*3+1]=clip(c.y);out[l*3+2]=clip(c.z);
+-        }
++        });
+         if(fwrite(out.data(),1,out.size(),stdout)!=out.size())std::exit(74);
+     }
+ };
+@@ -254,3 +241,4 @@
+     Local(Stage& s,Frame f):s(s),old(s.F){s.F=s.F.child(f);}
+     ~Local(){s.F=old;}
+ };
++GPU_CODE_END
+--- a/src/57/theatre.hpp
++++ b/src/57/theatre.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "player.hpp"
+ #include <functional>
++GPU_CODE_BEGIN
+ // Real units in mm. The colour at a mesh vertex denotes lit stock at middle exposure.
+ inline float fBm2(float x,float y,int key=0){
+  int i=floorf(x),j=floorf(y);float a=smooth(x-i),b=smooth(y-j);
+@@ -61,20 +62,20 @@
+  template<typename Shader> void expose(Shader fn){
+   if(LS)raster<true>();raster<false>();color.resize(w*h);z.resize(w*h);
+   auto sample=[&](Hit a,int x,int y){return a.t<0?def:fn(surface(a),x,y);};
+-  for(int j=0;j<h;j++)for(int i=0;i<w;i++){
++  gpu::each(w,h,[&](int i,int j){
+    int x=i*ss,y=j*ss,l=j*w+i,k=y*W+x;
+    Hit a=hits[k];
+-   if(ss==1){color[l]=sample(a,x,y);z[l]=a.depth;continue;}
++   if(ss==1){color[l]=sample(a,x,y);z[l]=a.depth;return;}
+    Hit b=hits[k+1],c=hits[k+W],d=hits[k+W+1];z[l]=max(max(a.depth,b.depth),max(c.depth,d.depth));
+    if(a.t==b.t&&a.t==c.t&&a.t==d.t){
+     color[l]=sample({.5f*(a.depth+d.depth),.5f*(a.u+d.u),.5f*(a.v+d.v),a.t},x,y);
+    }else color[l]=(sample(a,x,y)+sample(b,x+1,y)+sample(c,x,y+1)+sample(d,x+1,y+1))*.25f;
+-  }
++  });
+  }
+  // View-space occlusion uses finite, near-local occluders and preserves silhouettes.
+  void contact(float mm,float strength){
+   V taps[12];for(int k=0;k<12;k++){float a=2.4f*k; taps[k]=V(cs(a),sn(a))*(.12f+.88f*k/11);}
+-  for(int y=0,i=0;y<h;y++)for(int x=0;x<w;x++,i++)if(z[i]){
++  gpu::each(w,h,[&](int x,int y){int i=y*w+x;if(!z[i])return;
+    float q=1/z[i],radius=min(56.f,mm*z[i]*cam.lens/ss),ao=0;
+    for(auto d:taps){
+     int j=clamp(y+int(d.y*radius),0,h-1)*w+clamp(x+int(d.x*radius),0,w-1);
+@@ -82,7 +83,7 @@
+     ao+=S(.065f,.45f,f)*S(2.2f,1.f,f);
+    }
+    color[i]*=1-ao*(strength/12);
+-  }
++  });
+  }
+  // Gather through a disk aperture, in signed projected defocus. The foreground can bleed
+  // outwards but distant light cannot overrun an in-focus boundary.
+@@ -91,9 +92,9 @@
+   for(int i=0;i<nt;i++){
+    float a=i*2.399963f;disk[i]=V(cs(a),sn(a))*sqrt((i+.48f)/nt);
+   }
+-  for(int y=0,l=0;y<h;y++)for(int x=0;x<w;x++,l++)coc[l]=clamp(radius(x,y,z[l])*(w/1024.f),-maxR,maxR);
+-  for(int y=0,l=0;y<h;y++)for(int x=0;x<w;x++,l++){
+-   float r=abs(coc[l]);if(r<.6f)continue;
++  gpu::each(w,h,[&](int x,int y){int l=y*w+x;coc[l]=clamp(radius(x,y,z[l])*(w/1024.f),-maxR,maxR);});
++  gpu::each(w,h,[&](int x,int y){int l=y*w+x;
++   float r=abs(coc[l]);if(r<.6f)return;
+    V sum=src[l];float k=1;
+    for(int j=0;j<nt;j++){
+     float a=clamp(x+disk[j].x*r,0.f,w-1.01f),b=clamp(y+disk[j].y*r,0.f,h-1.01f);int i=int(b)*w+int(a);a-=int(a);b-=int(b);
+@@ -102,11 +103,12 @@
+     k+=q;sum+=mix(mix(src[i],src[i+1],a),mix(src[i+w],src[i+w+1],a),b)*q;
+    }
+    color[l]=sum/k;
+-  }
++  });
+  }
+  void flare(float amount,int r,float knee=177){
+-  vector<V> source(w*h);for(int i=0;i<w*h;i++)source[i]=color[i]*S(knee-36,knee+86,luma(color[i]));
++  vector<V> source(w*h);gpu::each(w*h,[&](int i){source[i]=color[i]*S(knee-36,knee+86,luma(color[i]));});
+   source=blur(source,max(1,r*w/1024),2);
+-  for(int i=0;i<w*h;i++)color[i]+=source[i]*amount;
++  gpu::each(w*h,[&](int i){color[i]+=source[i]*amount;});
+  }
+ };
++GPU_CODE_END
+--- a/src/57/village.hpp
++++ b/src/57/village.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "cast.hpp"
++GPU_CODE_BEGIN
+ namespace village{
+ using namespace cast;
+ constexpr V dark=rgb(0x26323b),stone=rgb(0xa69c88),ivory=rgb(0xffebc4),iron=rgb(0x424947),foam=rgb(0xdef4de),leaf=rgb(0x487237),rubber=rgb(0x212124),orange=rgb(0xff840b),red=rgb(0xe53b20),ocean=rgb(0x149793),lemon=rgb(0xf1bd27);
+@@ -247,9 +248,10 @@
+   return tilt*(.0036f+.0048f*in)*len(eye-target)*q;
+  },32,24);
+  s.flare(.046f,7,221);
+- for(int y=0,i=0;y<s.h;y++)for(int x=0;x<s.w;x++,i++){
++ gpu::each(s.w,s.h,[&](int x,int y){int i=y*s.w+x;
+    V c=s.color[i];float vignette=1-.49f*(sq(x/float(s.w)-.5f)+sq(y/float(s.h)-.5f));
+    s.color[i]=mix(grey(luma(c)),c,1.20f)*1.14f*vignette-grey(7);
+- }
++ });
+ }
+ }
++GPU_CODE_END

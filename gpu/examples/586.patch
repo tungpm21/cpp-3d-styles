@@ -1,0 +1,87 @@
+--- a/src/147/build.sh
++++ b/src/147/build.sh
+@@ -1,7 +1,5 @@
+ #!/bin/bash
+ set -eu
+ cd "$(dirname "$0")"
+-tmp=$(mktemp -d .build.XXXXXX)
+-trap 'rm -f "$tmp/render" && rmdir "$tmp"' EXIT
+-clang++ -std=c++20 -O3 -fno-math-errno -ffp-contract=fast main.cpp -o "$tmp/render"
+-mv -f "$tmp/render" render
++# gpu/ of cpp-3d-styles, see gpu/README.md
++sh "${GPU_DIR:?set GPU_DIR to the gpu folder}/build.sh" main.cpp render
+--- a/src/147/main.cpp
++++ b/src/147/main.cpp
+@@ -1,4 +1,5 @@
+ #include "optical.hpp"
++GPU_CODE_BEGIN
+ struct Contact{float t=1e8f;V n;};
+ struct Vessel{
+     // A revolved closed cross section. Normals on the lip and the two fillets
+@@ -62,7 +63,7 @@
+     float angle,down,zoom,frame;
+     static float motion(float f){
+         if(f<32)return .398f*(1-sq((f-7)/25));
+-        static const float contacts[]={32,66,89,106,118,126,132,137};
++        static constexpr float contacts[]={32,66,89,106,118,126,132,137};
+         for(int i=0;i<7;i++){
+             float a=contacts[i],b=contacts[i+1];
+             if(f<b){float u=(f-a)/(b-a);return (i%2==0?-.227f:.227f)*sq((b-a)/34)*4*u*(1-u);}
+@@ -151,14 +152,15 @@
+         return base;
+     }
+ };
+-int main(int argc,char** argv){
++int film(int argc,char** argv){
+     if(argc!=6)return 2;
+     int w=atoi(argv[2]),h=atoi(argv[3]),f=atoi(argv[4]),n=atoi(argv[5]);
++    gpu::stack(16384);  // trace() calls itself up to 15 deep
+     vector<unsigned char> frame(w*h*3);
+     for(int i=f;i<f+n;i++){
+         Still studio(i-.12f),late(i+.12f);
+         float px=1024.f/w;
+-        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
++        gpu::each(w,h,[&](int x,int y){
+             V sum;
+             int samples=(fabsf(x-w*.5f)*px<311?((y-.5f*h)*px>98&&fabsf(x-w*.5f)*px<187?16:8):1);
+             for(int j=0;j<samples;j++){
+@@ -169,7 +171,10 @@
+             V c=sum/float(samples)+V(hash(x,y)-.5f);
+             int k=3*(y*w+x);
+             for(float a:{c.x,c.y,c.z})frame[k++]=std::clamp(a+.5f,0.f,255.f);
+-        }
++        });
+         if(fwrite(frame.data(),1,frame.size(),stdout)!=frame.size())return 1;
+     }
++    return 0;
+ }
++GPU_CODE_END
++int main(int argc,char** argv){return film(argc,argv);}
+--- a/src/147/optical.hpp
++++ b/src/147/optical.hpp
+@@ -8,9 +8,10 @@
+ #include <cstdlib>
+ #include <cstdint>
+ #include <vector>
+-using std::vector;
++using gpu::vector;
+ using std::min;
+ using std::max;
++GPU_CODE_BEGIN
+ constexpr float PI=3.14159265358979f, TAU=2*PI;
+ inline float sat(float x){return std::clamp(x,0.f,1.f);}
+ inline float sq(float a){return a*a;}
+@@ -39,7 +40,7 @@
+ inline float len(V a){return sqrtf(dot(a,a));}
+ inline V norm(V a){return a*(1.f/sqrtf(max(1e-16f,dot(a,a))));}
+ template<class T> T mix(T a,T b,float x){return a+(b-a)*x;}
+-const V X(1,0,0),Y(0,1,0),Z(0,0,1);
++constexpr V X(1,0,0),Y(0,1,0),Z(0,0,1);
+ struct M{
+     V x=X,y=Y,z=Z;
+     V operator*(V p)const{return x*p.x+y*p.y+z*p.z;}
+@@ -55,3 +56,4 @@
+     V operator()(V v)const{return p+r*v;}
+     Placement at(V v,M m={})const{return {r*m,p+r*v};}
+ };
++GPU_CODE_END
