@@ -137,7 +137,7 @@ inline void forWrite(void* p) { Head* h = head(p); if (__builtin_expect(h->state
 inline void forRead(const void* p) { Head* h = head(p); if (__builtin_expect(h->state > SYNC, 0)) toHost(h, h->state == DEV ? SYNC : HOST); }
 inline void discard(void* p) { head(p)->state = HOST; }
 inline void hide(const void* p) { head(p)->hidden = 1; }
-inline void* valloc(size_t n) { return alloc(n, true); }
+inline void* valloc(size_t n) { void* p = alloc(n, true); if (n <= 65536) memset(p, 0, n); return p; }   // spare room must not keep the addresses of an earlier array
 inline void vfree(void* p) { release(p); }
 inline void fill(void* d, size_t n, size_t s, const void* v) {
     Head* h = head(d); h->bytes = n * s;
@@ -171,12 +171,15 @@ struct Pack {                                               // what travels with
         if (h->state == FILL) { Clock k("(host) fill"); room(h, h->bytes); deviceFill(h); }
         else if (h->state == HOST) {
             Clock k("(host) upload a gpu::vector");
-            room(h, std::max<size_t>(used, 16)); h->bytes = used;
-            if (used <= 65536) {                            // may hold pointers itself: then it is sent every time and never read back
-                std::vector<char> t(used); memcpy(t.data(), h + 1, used);
-                bool ptr = false; for (size_t i = 0; i + 8 <= used; i += 8) { uintptr_t* q = (uintptr_t*)(t.data() + i); Ptr d = map(*q, i + 16 <= used ? q[1] : 0); if (d) { *q = d; ptr = true; } }
-                if (used) GPU_CK(cuMemcpyHtoD(h->dev, t.data(), used)); if (ptr) return h->dev;
-            } else GPU_CK(cuMemcpyHtoD(h->dev, h + 1, used));
+            // `used` is a guess from two neighbouring words, and a pair into the first part of the array looks the same: send the whole block.
+            // The guess only limits the search for pointers in a block with much spare room.
+            size_t scan = h->cap <= 65536 ? h->cap : used <= 65536 ? used : 0;
+            room(h, std::max<size_t>(h->cap, 16)); h->bytes = h->cap; GPU_CK(cuMemcpyHtoD(h->dev, h + 1, h->cap));
+            if (scan) {                                     // may hold pointers itself: then it is sent every time and never read back
+                std::vector<char> t(scan); memcpy(t.data(), h + 1, scan);
+                bool ptr = false; for (size_t i = 0; i + 8 <= scan; i += 8) { uintptr_t* q = (uintptr_t*)(t.data() + i); Ptr d = map(*q, i + 16 <= scan ? q[1] : 0); if (d) { *q = d; ptr = true; } }
+                if (ptr) { GPU_CK(cuMemcpyHtoD(h->dev, t.data(), scan)); return h->dev; }
+            }
         }
         vecs[nv++] = h; return h->dev;
     }

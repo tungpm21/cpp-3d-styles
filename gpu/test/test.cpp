@@ -38,6 +38,22 @@ int run() {
             volatile float u = U[i]; for (int k = 0; k < T[i]; k++) u = u + D[i]; want[i] = u; }
         gpu::each(M, [&](int i) { got[i] = gpu::skip(U[i], D[i], T[i]); }); same("skip", got, want, 0);
     }
+    for (int n : {3000, 60000}) {   // a pointer pair into the first part of an array is met before the array: all of it has to travel
+        gpu::vector<float> a; for (int i = 0; i < n; i++) a.push_back(rnd() + 1);
+        struct Part { const float *from, *to; } part{a.data(), a.data() + n / 10}; gpu::vector<float> got(n); std::vector<float> want(n); const auto& A = a;
+        for (int i = 0; i < n; i++) want[i] = A[i] + part.from[i % (n / 10)];
+        gpu::each(n, [&, part](int i) { got[i] = a[i] + part.from[i % int(part.to - part.from)]; }); same("part first", got, want, 0);
+    }
+    {   // spare room that still holds the addresses of an earlier array: the results have to come back all the same
+        gpu::vector<float> x(64, 1.f); { gpu::vector<const float*> old; for (int i = 0; i < 512; i++) old.push_back(x.data()); }
+        gpu::vector<float> a; a.reserve(1024); for (int i = 0; i < 100; i++) a.push_back(float(i));
+        gpu::each(100, [&](int i) { a[i] = a[i] * 2 + 1; });
+        std::vector<float> want; for (int i = 0; i < 100; i++) want.push_back(float(i) * 2 + 1); same("spare room", a, want, 0);
+    }
+    {   // a few pointers in an array with much spare room
+        gpu::vector<float> x(64, 3.f), got(8); gpu::vector<const float*> few; few.reserve(20000); for (int i = 0; i < 8; i++) few.push_back(x.data() + i);
+        gpu::each(8, [&](int i) { got[i] = *few[i] + i; }); std::vector<float> want; for (int i = 0; i < 8; i++) want.push_back(3.f + i); same("few pointers", got, want, 0);
+    }
     // frame number two reuses every buffer
     for (int pass = 0; pass < 2; pass++) {
         wind += pass; gpu::vector<float> o(N, 1.f), p; auto shade = [&](int x, int y) { return s.shade(x, y, x / 9 + y) + pass; };
